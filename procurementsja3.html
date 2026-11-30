@@ -1538,10 +1538,11 @@
               const key = getProjectKey(item);
 
               if (!grouped[key]) {
-                grouped[key] = { id: key, submissionId: item.submissionId || key, reqNumber: item.reqNumber || '-', projectName: pName, poNumber: item.poNumber || '-', date: item.date, timestamp: item.timestamp || parseInt(item.id) || 0, itemCount: 0, suppliers: new Map() };
+                grouped[key] = { id: key, submissionId: item.submissionId || key, reqNumber: item.reqNumber || '-', projectName: pName, poNumber: item.poNumber || '-', date: item.date, timestamp: item.timestamp || parseInt(item.id) || 0, itemCount: 0, isNewProjectOrPart: Boolean(item.isNewProjectOrPart), suppliers: new Map() };
               } else {
                 const itemTime = item.timestamp || parseInt(item.id) || 0;
                 if (itemTime > grouped[key].timestamp) grouped[key].timestamp = itemTime;
+                if (item.isNewProjectOrPart) grouped[key].isNewProjectOrPart = true;
               }
               
               grouped[key].itemCount += 1;
@@ -1558,11 +1559,16 @@
               let baselinePrice = 0, totalSavingCost = 0, savingPercentage = 0;
               
               if (supplierList.length > 1) {
-                  const losingBids = supplierList.slice(1);
-                  const sumLosingBids = losingBids.reduce((sum, bid) => sum + bid.totalValue, 0);
-                  baselinePrice = sumLosingBids / losingBids.length;
-                  totalSavingCost = baselinePrice - grandWinnerPrice;
-                  savingPercentage = ((totalSavingCost / baselinePrice) * 100).toFixed(2);
+                  if (proj.isNewProjectOrPart) {
+                      const sumAllBids = supplierList.reduce((sum, bid) => sum + bid.totalValue, 0);
+                      baselinePrice = sumAllBids / supplierList.length;
+                  } else {
+                      const losingBids = supplierList.slice(1);
+                      const sumLosingBids = losingBids.reduce((sum, bid) => sum + bid.totalValue, 0);
+                      baselinePrice = sumLosingBids / losingBids.length;
+                  }
+                  totalSavingCost = Math.max(0, baselinePrice - grandWinnerPrice);
+                  savingPercentage = baselinePrice > 0 ? ((totalSavingCost / baselinePrice) * 100).toFixed(2) : '0.00';
               } else { baselinePrice = grandWinnerPrice; }
 
               return { ...proj, supplierRanks: supplierList, grandWinner, totalSavingCost, savingPercentage, baselinePrice };
