@@ -477,7 +477,7 @@ import {
  ChevronRight, PieChart as PieChartIcon, FileClock, ShoppingCart, 
  LogOut, ChevronDown, ChevronUp, Droplet, Layers, Truck, Activity, Files, BookOpen,
  Eye, ClipboardList, Mountain, Printer, ArrowUpDown, ArrowDown, ArrowUp, Archive, RefreshCw, ExternalLink, Image as ImageIcon, Wrench, Coffee, Filter, Copy, Check, SlidersHorizontal, Clock,
- Sun, Moon, Lock, Unlock, CalendarCheck, ArrowRight
+ Sun, Moon, Lock, Unlock, CalendarCheck, ArrowRight, Flame
 } from 'https://esm.sh/lucide-react@0.344.0?deps=react@18.2.0';
 
 // Menggunakan Firebase resmi dari Gstatic untuk mencegah error registrasi modul
@@ -8950,6 +8950,7 @@ function PriceComparisonApp() {
            <button onClick={() => window.open('https://procurementsja3.github.io/sistem-pengajuan/', '_blank')} className={subNavItemClass(false)}><ClipboardList className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Pengajuan Stock / Persediaan</button>
            <button onClick={() => window.open('https://procurementsja3.github.io/spp-monitoring-sja/', '_blank')} className={subNavItemClass(false)}><CheckCircle2 className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Realisasi SPP</button>
            <a href="https://procurementsja3.github.io/Monitoring-Bahan-Bakar-Solar/" target="_blank" rel="noopener noreferrer" className={subNavItemClass(false)}><Droplet className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Solar</a>
+           <a href="https://procurementsja3.github.io/SIMOTUBA/" target="_blank" rel="noopener noreferrer" className={subNavItemClass(false)}><Flame className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Batubara</a>
            <button onClick={() => window.open('https://procurementsja3.github.io/Aplikasi-Stock-Palet-Kayu-Export-New-/', '_blank')} className={subNavItemClass(false)}><Package className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Pallet Kayu</button>
            <button onClick={() => window.open('https://gemini.google.com/share/cc921c59e922', '_blank')} className={subNavItemClass(false)}><Truck className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Kedatangan Barang</button>
           </div>
@@ -9025,6 +9026,7 @@ function PriceComparisonApp() {
         <>
          <span className="px-4 text-[10px] font-extrabold text-slate-500 uppercase tracking-widest block mb-2 mt-4">Monitoring Sistem</span>
          <a href="https://procurementsja3.github.io/Monitoring-Bahan-Bakar-Solar/" target="_blank" rel="noopener noreferrer" className={navItemClass(false)}><Droplet className="w-4 h-4 mr-3" /> Solar</a>
+         <a href="https://procurementsja3.github.io/SIMOTUBA/" target="_blank" rel="noopener noreferrer" className={navItemClass(false)}><Flame className="w-4 h-4 mr-3" /> Batubara</a>
          <button onClick={() => { window.open('https://procurementsja3.github.io/Aplikasi-Stock-Palet-Kayu-Export-New-/', '_blank'); }} className={navItemClass(false)}><Package className="w-4 h-4 mr-3" /> Pallet Kayu</button>
          <button onClick={() => { window.open('https://gemini.google.com/share/cc921c59e922', '_blank'); }} className={navItemClass(false)}><Truck className="w-4 h-4 mr-3" /> Kedatangan Barang</button>
          <button onClick={() => { window.open('https://gemini.google.com/share/5c6cfda5125a', '_blank'); }} className={navItemClass(false)}><ClipboardList className="w-4 h-4 mr-3" /> Kontrak Vendor</button>
