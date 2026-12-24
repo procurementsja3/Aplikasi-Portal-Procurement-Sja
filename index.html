@@ -8949,7 +8949,7 @@ function PriceComparisonApp() {
           <div className="mt-1 space-y-1">
            <button onClick={() => window.open('https://procurementsja3.github.io/sistem-pengajuan/', '_blank')} className={subNavItemClass(false)}><ClipboardList className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Pengajuan Stock / Persediaan</button>
            <button onClick={() => window.open('https://procurementsja3.github.io/spp-monitoring-sja/', '_blank')} className={subNavItemClass(false)}><CheckCircle2 className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Realisasi SPP</button>
-           <button onClick={() => window.open('https://gemini.google.com/share/9ef62681fb8c?skid=ac242023-3f8b-433a-a599-e91fc708e58d', '_blank')} className={subNavItemClass(false)}><Droplet className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Solar</button>
+           <a href="https://procurementsja3.github.io/Monitoring-Bahan-Bakar-Solar/" target="_blank" rel="noopener noreferrer" className={subNavItemClass(false)}><Droplet className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Solar</a>
            <button onClick={() => window.open('https://procurementsja3.github.io/Aplikasi-Stock-Palet-Kayu-Export-New-/', '_blank')} className={subNavItemClass(false)}><Package className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Pallet Kayu</button>
            <button onClick={() => window.open('https://gemini.google.com/share/cc921c59e922', '_blank')} className={subNavItemClass(false)}><Truck className="w-3.5 h-3.5 mr-2.5 opacity-70" /> Kedatangan Barang</button>
           </div>
@@ -9024,7 +9024,7 @@ function PriceComparisonApp() {
        {userRole === 'admin' && (
         <>
          <span className="px-4 text-[10px] font-extrabold text-slate-500 uppercase tracking-widest block mb-2 mt-4">Monitoring Sistem</span>
-         <button onClick={() => { window.open('https://gemini.google.com/share/9ef62681fb8c?skid=ac242023-3f8b-433a-a599-e91fc708e58d', '_blank'); }} className={navItemClass(false)}><Droplet className="w-4 h-4 mr-3" /> Solar</button>
+         <a href="https://procurementsja3.github.io/Monitoring-Bahan-Bakar-Solar/" target="_blank" rel="noopener noreferrer" className={navItemClass(false)}><Droplet className="w-4 h-4 mr-3" /> Solar</a>
          <button onClick={() => { window.open('https://procurementsja3.github.io/Aplikasi-Stock-Palet-Kayu-Export-New-/', '_blank'); }} className={navItemClass(false)}><Package className="w-4 h-4 mr-3" /> Pallet Kayu</button>
          <button onClick={() => { window.open('https://gemini.google.com/share/cc921c59e922', '_blank'); }} className={navItemClass(false)}><Truck className="w-4 h-4 mr-3" /> Kedatangan Barang</button>
          <button onClick={() => { window.open('https://gemini.google.com/share/5c6cfda5125a', '_blank'); }} className={navItemClass(false)}><ClipboardList className="w-4 h-4 mr-3" /> Kontrak Vendor</button>
