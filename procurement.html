@@ -483,7 +483,7 @@ import {
 // Menggunakan Firebase resmi dari Gstatic untuk mencegah error registrasi modul
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js';
-import { getFirestore, initializeFirestore, setLogLevel, doc, setDoc, deleteDoc, onSnapshot, collection } from 'https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js';
+import { getFirestore, initializeFirestore, setLogLevel, doc, setDoc, deleteDoc, onSnapshot, collection, getDocs } from 'https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js';
 
 // --- KONFIGURASI FIREBASE ASLI SJA3 ---
 const firebaseConfig = {
@@ -515,6 +515,15 @@ try {
 
 const safeAppId = "portal_procurement_sja"; // Hardcoded safe ID for collection path
 const isDummyFirebase = false; // Menggunakan Firebase SJA3 Asli
+const getProcurementItemsCollection = (role) => collection(db, 'artifacts', safeAppId, 'public', 'data', role === 'admin' ? 'procurement_items' : 'guest_procurement_items');
+const getProcurementItemDoc = (role, itemId) => doc(db, 'artifacts', safeAppId, 'public', 'data', role === 'admin' ? 'procurement_items' : 'guest_procurement_items', String(itemId));
+const getProcurementCacheKey = (role) => role === 'admin' ? 'sja_procurement_data' : 'sja_guest_procurement_data';
+const sortProcurementItems = (items) => [...(items || [])].sort((a, b) => {
+ const dateA = new Date(a?.date || 0).getTime() || 0;
+ const dateB = new Date(b?.date || 0).getTime() || 0;
+ if (dateB === dateA) return (b?.timestamp || parseInt(b?.id, 10) || 0) - (a?.timestamp || parseInt(a?.id, 10) || 0);
+ return dateB - dateA;
+});
 
 // Konstanta Konfigurasi Aplikasi
 const UNIT_OPTIONS = ["Pcs", "Unit", "Set", "LOT", "Lembar", "Lonjor", "Meter", "Kilogram", "Lainnya"];
@@ -2142,7 +2151,7 @@ const TcoPrintSheet = ({ id, projectName, reqNumber, date, poNumber, supplierNam
  );
 };
 
-const DashboardView = ({ data, isLoading, onEdit, onDelete, sheetData, persistentFilters, setPersistentFilters, fiscalConfig, onOpenFiscalModal, userRole }) => {
+const DashboardView = ({ data, isLoading, onEdit, onDelete, onRefreshData, sheetData, persistentFilters, setPersistentFilters, fiscalConfig, onOpenFiscalModal, userRole }) => {
  const [projectToDelete, setProjectToDelete] = useState(null);
  const [historyCurrentPage, setHistoryCurrentPage] = useState(1);
  const [savingSortOrder, setSavingSortOrder] = useState('none');
@@ -2459,7 +2468,14 @@ const DashboardView = ({ data, isLoading, onEdit, onDelete, sheetData, persisten
  
  useEffect(() => { setHistoryCurrentPage(1); }, [dashboardFilters]);
 
- const handleRefresh = () => { setIsRefreshing(true); setTimeout(() => setIsRefreshing(false), 800); };
+ const handleRefresh = async () => {
+  setIsRefreshing(true);
+  try {
+   if (typeof onRefreshData === 'function') await onRefreshData();
+  } finally {
+   setTimeout(() => setIsRefreshing(false), 300);
+  }
+ };
 
  return (
   <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
@@ -8198,6 +8214,10 @@ function PriceComparisonApp() {
  const [user, setUser] = useState(null);
  const [isSaving, setIsSaving] = useState(false);
  const [isLoadingData, setIsLoadingData] = useState(true);
+ const [dataSyncTick, setDataSyncTick] = useState(0);
+ const prevDataRoleRef = useRef(null);
+ const lastSyncErrorRef = useRef('');
+ const lastFocusSyncRef = useRef(0);
  const [projectToEdit, setProjectToEdit] = useState(null);
 
  const handleToggleSidebar = () => {
@@ -8328,50 +8348,161 @@ function PriceComparisonApp() {
  }, []);
 
  useEffect(() => {
-  if (!userRole) return;
-  setIsLoadingData(true);
+  if (!userRole) {
+   prevDataRoleRef.current = null;
+   return;
+  }
+  const cacheKey = getProcurementCacheKey(userRole);
+  const roleChanged = prevDataRoleRef.current !== userRole;
+  prevDataRoleRef.current = userRole;
+  if (roleChanged) {
+   setIsLoadingData(true);
+   setData([]);
+   lastSyncErrorRef.current = '';
+   try {
+    const localData = localStorage.getItem(cacheKey);
+    if (localData) {
+     const parsedLocal = JSON.parse(localData);
+     if (Array.isArray(parsedLocal) && parsedLocal.length > 0) setData(sortProcurementItems(parsedLocal));
+    }
+   } catch (e) {}
+  }
+
+  let cancelled = false;
+  let unsubscribe = () => {};
   try {
-    const dataPath = userRole === 'admin' 
-      ? collection(db, 'artifacts', safeAppId, 'public', 'data', 'procurement_items') 
-      : collection(db, 'artifacts', safeAppId, 'users', user?.uid || 'guest_user', 'procurement_items');
-      
-    const unsubscribe = onSnapshot(dataPath, (snapshot) => {
-     const fetchedData = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-     fetchedData.sort((a, b) => {
-      const dateA = new Date(a.date).getTime(); const dateB = new Date(b.date).getTime();
-      if (dateB === dateA) return (b.timestamp || parseInt(b.id) || 0) - (a.timestamp || parseInt(a.id) || 0);
-      return dateB - dateA;
-     });
-     setData(fetchedData);
-     try { localStorage.setItem('sja_procurement_data', JSON.stringify(fetchedData)); } catch (e) {}
+    // Admin & Akses Tamu terpisah:
+    // - Admin: public/data/procurement_items
+    // - Tamu (semua PIC lintas PC/CPU): public/data/guest_procurement_items
+    unsubscribe = onSnapshot(getProcurementItemsCollection(userRole), (snapshot) => {
+     if (cancelled) return;
+     const fetchedData = sortProcurementItems(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
+     lastSyncErrorRef.current = '';
+     // Hindari menimpa cache lokal dengan array kosong dari cache Firestore sebelum server merespons
+     if (fetchedData.length > 0 || !snapshot.metadata?.fromCache) {
+      setData(fetchedData);
+      try { localStorage.setItem(cacheKey, JSON.stringify(fetchedData)); } catch (e) {}
+     }
      setIsLoadingData(false);
     }, (err) => {
+     if (cancelled) return;
      console.warn("Cloud error (menggunakan data lokal):", err.message);
+     if (user && lastSyncErrorRef.current !== err.message) {
+      lastSyncErrorRef.current = err.message;
+      const modeLabel = userRole === 'admin' ? 'Admin' : 'Akses Tamu';
+      showGlobalToast(`Sinkronisasi Cloud ${modeLabel} terkendala (${err.code || err.message}).`, 'error');
+     }
      try {
-      const localData = localStorage.getItem('sja_procurement_data');
-      if (localData) setData(JSON.parse(localData));
+      const localData = localStorage.getItem(cacheKey);
+      if (localData) setData(sortProcurementItems(JSON.parse(localData)));
      } catch (e) {}
      setIsLoadingData(false);
     });
-    return () => unsubscribe();
   } catch (e) {
     try {
-     const localData = localStorage.getItem('sja_procurement_data');
-     if (localData) setData(JSON.parse(localData));
+     const localData = localStorage.getItem(cacheKey);
+     if (localData) setData(sortProcurementItems(JSON.parse(localData)));
     } catch (err) {}
     setIsLoadingData(false);
   }
+
+  // Sinkronisasi otomatis antar tab browser & saat kembali online / fokus ke tab ini
+  const syncFromCloudSilent = async () => {
+   if (cancelled || isDummyFirebase) return;
+   const now = Date.now();
+   if (now - lastFocusSyncRef.current < 4000) return;
+   lastFocusSyncRef.current = now;
+   try {
+    const snap = await getDocs(getProcurementItemsCollection(userRole));
+    if (cancelled) return;
+    const fetchedData = sortProcurementItems(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+    setData(fetchedData);
+    try { localStorage.setItem(cacheKey, JSON.stringify(fetchedData)); } catch (e) {}
+   } catch (e) {}
+  };
+  const onFocusOrOnline = () => { if (!document.hidden) syncFromCloudSilent(); };
+  const onStorageSync = (ev) => {
+   if (ev.key === cacheKey && ev.newValue) {
+    try { setData(sortProcurementItems(JSON.parse(ev.newValue))); } catch (e) {}
+   }
+  };
+  window.addEventListener('focus', onFocusOrOnline);
+  window.addEventListener('online', onFocusOrOnline);
+  window.addEventListener('storage', onStorageSync);
+  document.addEventListener('visibilitychange', onFocusOrOnline);
+
+  return () => {
+   cancelled = true;
+   unsubscribe();
+   window.removeEventListener('focus', onFocusOrOnline);
+   window.removeEventListener('online', onFocusOrOnline);
+   window.removeEventListener('storage', onStorageSync);
+   document.removeEventListener('visibilitychange', onFocusOrOnline);
+  };
+ }, [user, userRole, dataSyncTick]);
+
+ // Migrasi otomatis satu kali (khusus Akses Tamu): pindahkan data lama PIC dari users/<uid> ke guest_procurement_items bersama
+ useEffect(() => {
+  if (isDummyFirebase || userRole !== 'guest' || !user?.uid) return;
+  const legacyFolders = Array.from(new Set([user.uid, 'guest_user'].filter(Boolean)));
+  let cancelled = false;
+  (async () => {
+   for (const folderId of legacyFolders) {
+    const flagKey = `sja_migrated_to_guest_shared_${folderId}`;
+    try { if (localStorage.getItem(flagKey) === '1') continue; } catch (e) {}
+    try {
+     const legacySnap = await getDocs(collection(db, 'artifacts', safeAppId, 'users', folderId, 'procurement_items'));
+     if (cancelled) return;
+     if (!legacySnap.empty) {
+      const guestSharedSnap = await getDocs(getProcurementItemsCollection('guest'));
+      if (cancelled) return;
+      const existingIds = new Set(guestSharedSnap.docs.map(d => String(d.id)));
+      const toCopy = legacySnap.docs.filter(d => !existingIds.has(String(d.id)));
+      if (toCopy.length > 0) {
+       await Promise.all(toCopy.map(d => {
+        const cleanDoc = JSON.parse(JSON.stringify({ ...d.data(), id: d.id, createdByRole: 'guest', syncedAt: Date.now() }));
+        return setDoc(getProcurementItemDoc('guest', d.id), cleanDoc);
+       }));
+       showGlobalToast(`${toCopy.length} data tamu lama dari PC ini berhasil disinkronkan ke riwayat tamu bersama.`, 'success');
+      }
+     }
+     try { localStorage.setItem(flagKey, '1'); } catch (e) {}
+    } catch (err) {
+     // Lewati diam-diam jika folder lama tidak ada atau dibatasi rules
+    }
+   }
+  })();
+  return () => { cancelled = true; };
  }, [user, userRole]);
+
+ const handleRefreshProcurementData = async () => {
+  if (isDummyFirebase || !userRole) return;
+  const cacheKey = getProcurementCacheKey(userRole);
+  try {
+   const snap = await getDocs(getProcurementItemsCollection(userRole));
+   const fetchedData = sortProcurementItems(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+   setData(fetchedData);
+   try { localStorage.setItem(cacheKey, JSON.stringify(fetchedData)); } catch (e) {}
+   setDataSyncTick(t => t + 1);
+   const modeLabel = userRole === 'admin' ? 'Admin' : 'Akses Tamu';
+   showGlobalToast(`Riwayat ${modeLabel} tersinkron (${fetchedData.length} item).`, 'success');
+  } catch (err) {
+   console.warn("Refresh cloud gagal:", err.message);
+   setDataSyncTick(t => t + 1);
+   showGlobalToast(`Gagal menyinkronkan ke Cloud: ${err.code || err.message}`, 'error');
+  }
+ };
 
  useEffect(() => {
   const handleCustomEdit = (event) => { 
+   if (!userRole) return;
    if (event.detail && (event.detail.projectKey || event.detail.projectName)) {
     handleEditProject(event.detail.projectKey, event.detail.projectName, event.detail.reqNumber); 
    }
   };
   window.addEventListener('editProjectEvent', handleCustomEdit);
   return () => window.removeEventListener('editProjectEvent', handleCustomEdit);
- }, [data, fiscalConfig]);
+ }, [data, fiscalConfig, userRole]);
 
  const fetchSheetData = async () => {
   setIsSheetLoading(true); setSheetErrorMsg(null);
@@ -8553,16 +8684,15 @@ function PriceComparisonApp() {
   if (!userRole) return;
   
   const oldIdStrings = (oldIdsToDelete || []).map(id => String(id));
-  const getDocPath = (itemId) => userRole === 'admin' 
-    ? doc(db, 'artifacts', safeAppId, 'public', 'data', 'procurement_items', String(itemId))
-    : doc(db, 'artifacts', safeAppId, 'users', user?.uid || 'guest_user', 'procurement_items', String(itemId));
+  const cacheKey = getProcurementCacheKey(userRole);
+  const getDocPath = (itemId) => getProcurementItemDoc(userRole, itemId);
   
   setData(prev => {
     const prevList = Array.isArray(prev) ? prev : [];
     const currentData = oldIdStrings.length > 0 ? prevList.filter(item => !oldIdStrings.includes(String(item.id))) : prevList;
-    const finalData = [...newItemsArray, ...currentData].sort((a, b) => (new Date(b.date).getTime() || 0) - (new Date(a.date).getTime() || 0));
+    const finalData = sortProcurementItems([...newItemsArray, ...currentData]);
     try {
-     localStorage.setItem('sja_procurement_data', JSON.stringify(finalData));
+     localStorage.setItem(cacheKey, JSON.stringify(finalData));
     } catch (e) {}
     return finalData;
   });
@@ -8580,9 +8710,16 @@ function PriceComparisonApp() {
       try {
         const promises = [];
         for (const oldId of oldIdsToDelete) promises.push(deleteDoc(getDocPath(oldId)));
-        for (const item of newItemsArray) promises.push(setDoc(getDocPath(item.id), item));
+        for (const item of newItemsArray) {
+         const cleanItem = JSON.parse(JSON.stringify({ ...item, createdByRole: userRole, syncedAt: Date.now() }));
+         promises.push(setDoc(getDocPath(item.id), cleanItem));
+        }
         await Promise.all(promises);
-      } catch (e) { console.warn("Cloud sync error (Data aman di lokal):", e.message); }
+        showGlobalToast(`${newItemsArray.length} data berhasil disinkronkan ke Cloud (${userRole === 'admin' ? 'Admin' : 'Akses Tamu'}).`, 'success');
+      } catch (e) {
+        console.warn("Cloud sync error (Data aman di lokal):", e.message);
+        showGlobalToast(`Sebagian data belum tersinkron ke Cloud: ${e.code || e.message}`, 'error');
+      }
     }, 100);
     return;
   }
@@ -8592,9 +8729,16 @@ function PriceComparisonApp() {
    try {
     const promises = [];
     for (const oldId of oldIdsToDelete) promises.push(deleteDoc(getDocPath(oldId)));
-    for (const item of newItemsArray) promises.push(setDoc(getDocPath(item.id), item));
+    for (const item of newItemsArray) {
+     const cleanItem = JSON.parse(JSON.stringify({ ...item, createdByRole: userRole, syncedAt: Date.now() }));
+     promises.push(setDoc(getDocPath(item.id), cleanItem));
+    }
     await Promise.all(promises);
-   } catch (error) { console.warn("Simpan cloud gagal (Data aman di lokal):", error.message); } 
+    showGlobalToast(`Data tersinkron otomatis ke Cloud (${userRole === 'admin' ? 'Admin' : 'Akses Tamu'}).`, 'success');
+   } catch (error) {
+    console.warn("Simpan cloud gagal (Data aman di lokal):", error.message);
+    showGlobalToast(`Data tersimpan di PC ini, namun gagal sinkron ke Cloud: ${error.code || error.message}`, 'error');
+   } 
    finally { 
     setProjectToEdit(null);
     setActiveTab('dashboard'); 
@@ -8632,6 +8776,7 @@ function PriceComparisonApp() {
  };
 
  const handleSaveCustomSupplierPayment = (entries) => {
+  if (userRole !== 'admin') return;
   const list = Array.isArray(entries) ? entries : [entries];
   if (!list.length) return;
   const next = { ...(customSupplierPaymentsRef.current || {}) };
@@ -8658,6 +8803,7 @@ function PriceComparisonApp() {
  };
 
  const handleDeleteCustomSupplierPayment = (keyOrName) => {
+  if (userRole !== 'admin') return;
   const rawKey = String(keyOrName || '').trim();
   if (!rawKey) return;
   const normKey = normalizeSupplierLookupKey(stripVendorComparisonTag(rawKey) || rawKey);
@@ -8782,6 +8928,7 @@ function PriceComparisonApp() {
 
  const handleDeleteProject = (projectKey, projectName, reqNumber) => {
   if (!userRole) return;
+  const cacheKey = getProcurementCacheKey(userRole);
   const itemsToDelete = (data || []).filter(item => {
    if (projectKey && getProjectKey(item) === projectKey) return true;
    return false;
@@ -8803,25 +8950,24 @@ function PriceComparisonApp() {
     const prevList = Array.isArray(prev) ? prev : [];
     const finalData = prevList.filter(item => !idsToDelete.includes(String(item.id)));
     try {
-     localStorage.setItem('sja_procurement_data', JSON.stringify(finalData));
+     localStorage.setItem(cacheKey, JSON.stringify(finalData));
     } catch (e) {}
     return finalData;
   });
 
   setTimeout(async () => {
     try {
-      const promises = finalToDelete.map(item => {
-        const itemPath = userRole === 'admin' 
-          ? doc(db, 'artifacts', safeAppId, 'public', 'data', 'procurement_items', String(item.id))
-          : doc(db, 'artifacts', safeAppId, 'users', user?.uid || 'guest_user', 'procurement_items', String(item.id));
-        return deleteDoc(itemPath);
-      });
+      const promises = finalToDelete.map(item => deleteDoc(getProcurementItemDoc(userRole, item.id)));
       await Promise.all(promises);
-    } catch(e) { console.warn("Cloud delete error (Data terhapus di lokal):", e.message); }
+    } catch(e) {
+      console.warn("Cloud delete error (Data terhapus di lokal):", e.message);
+      showGlobalToast(`Gagal menghapus data di Cloud: ${e.message}`, 'error');
+    }
   }, 100);
  };
 
- const handleEditProject = (projectKey, projectName, reqNumber) => { 
+ const handleEditProject = (projectKey, projectName, reqNumber) => {
+  if (!userRole) return;
   const matchedItems = (data || []).filter(item => {
    if (projectKey && getProjectKey(item) === projectKey) return true;
    return false;
@@ -8844,7 +8990,7 @@ function PriceComparisonApp() {
   }
  };
  const handleAdminLogin = (e) => { e.preventDefault(); if (username === 'SJA-Sukodono' && password === 'Skd123') { setIsAuthenticated(true); setUserRole('admin'); setLoginError(''); } else setLoginError('Username atau Password salah!'); };
- const handleLogout = () => { setIsAuthenticated(false); setUserRole(null); setLoginError(''); setUsername(''); setPassword(''); setActiveTab('dashboard'); setData([]); };
+ const handleLogout = () => { setIsAuthenticated(false); setUserRole(null); setLoginError(''); setUsername(''); setPassword(''); setActiveTab('dashboard'); setProjectToEdit(null); setData([]); };
 
  const handleLogoUpload = (e) => {
   const file = e.target.files[0]; if (!file) return;
@@ -8931,7 +9077,7 @@ function PriceComparisonApp() {
         <div className="mt-1 space-y-1">
          <button onClick={() => { setActiveTab('dashboard'); setProjectToEdit(null); }} className={subNavItemClass(activeTab === 'dashboard')}><LayoutDashboard className="w-3.5 h-3.5 mr-2.5 opacity-70 group-hover:opacity-100" /> Summary</button>
          <button onClick={() => setActiveTab('input')} className={subNavItemClass(activeTab === 'input')}><Database className="w-3.5 h-3.5 mr-2.5 opacity-70 group-hover:opacity-100" /> Input Penawaran</button>
-         <button onClick={() => setShowFiscalModal(true)} className={subNavItemClass(false)}><Archive className="w-3.5 h-3.5 mr-2.5 text-amber-400 opacity-90 group-hover:opacity-100" /> Tutup Buku & Arsip</button>
+         <button onClick={() => setShowFiscalModal(true)} className={subNavItemClass(false)}><Archive className="w-3.5 h-3.5 mr-2.5 text-amber-400 opacity-90 group-hover:opacity-100" /> {userRole === 'admin' ? 'Tutup Buku & Arsip' : 'Arsip Tahun'}</button>
         </div>
        )}
       </div>
@@ -9018,7 +9164,7 @@ function PriceComparisonApp() {
       <nav className="flex-1 overflow-y-auto py-6 px-3 space-y-1.5 pb-24">
        <button onClick={() => { setActiveTab('dashboard'); setIsMobileMenuOpen(false); }} className={navItemClass(activeTab === 'dashboard')}><LayoutDashboard className="w-4 h-4 mr-3" /> Dashboard Harga</button>
        <button onClick={() => { setActiveTab('input'); setIsMobileMenuOpen(false); }} className={navItemClass(activeTab === 'input')}><Database className="w-4 h-4 mr-3" /> Input Penawaran</button>
-       <button onClick={() => { setShowFiscalModal(true); setIsMobileMenuOpen(false); }} className={navItemClass(false)}><Archive className="w-4 h-4 mr-3 text-amber-400" /> Tutup Buku ({fiscalConfig.activeYear})</button>
+       <button onClick={() => { setShowFiscalModal(true); setIsMobileMenuOpen(false); }} className={navItemClass(false)}><Archive className="w-4 h-4 mr-3 text-amber-400" /> {userRole === 'admin' ? `Tutup Buku (${fiscalConfig.activeYear})` : `Arsip (${fiscalConfig.activeYear})`}</button>
        <button onClick={() => { setActiveTab('update-pembelian'); setIsMobileMenuOpen(false); }} className={navItemClass(activeTab === 'update-pembelian')}><ShoppingCart className="w-4 h-4 mr-3" /> Dashboard G-Sheet</button>
        <button onClick={() => { window.open('https://procurementsja3.github.io/sistem-pengajuan/', '_blank'); }} className={navItemClass(false)}><ClipboardList className="w-4 h-4 mr-3" /> Pengajuan Persediaan</button>
        <button onClick={() => { window.open('https://procurementsja3.github.io/spp-monitoring-sja/', '_blank'); }} className={navItemClass(false)}><CheckCircle2 className="w-4 h-4 mr-3" /> Realisasi SPP</button>
@@ -9179,7 +9325,7 @@ function PriceComparisonApp() {
 
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200/80">
        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-       {userRole === 'admin' ? 'Administrator Portal' : 'User Tamu'}
+       {userRole === 'admin' ? 'Administrator Portal' : 'User Tamu (Sync PIC)'}
       </span>
      </div>
     </header>
@@ -9206,7 +9352,7 @@ function PriceComparisonApp() {
 
     <main className="flex-1 overflow-y-auto p-4 md:p-8 lg:px-10 relative scrollbar-thin scrollbar-thumb-slate-200">
      <ErrorBoundary>
-      {activeTab === 'dashboard' ? <DashboardView data={data} isLoading={isLoadingData} onEdit={handleEditProject} onDelete={handleDeleteProject} sheetData={sheetData} persistentFilters={persistentFilters} setPersistentFilters={setPersistentFilters} fiscalConfig={fiscalConfig} onOpenFiscalModal={() => setShowFiscalModal(true)} userRole={userRole} /> : 
+      {activeTab === 'dashboard' ? <DashboardView data={data} isLoading={isLoadingData} onEdit={handleEditProject} onDelete={handleDeleteProject} onRefreshData={handleRefreshProcurementData} sheetData={sheetData} persistentFilters={persistentFilters} setPersistentFilters={setPersistentFilters} fiscalConfig={fiscalConfig} onOpenFiscalModal={() => setShowFiscalModal(true)} userRole={userRole} /> : 
       activeTab === 'input' ? <InputDataView onAddData={handleAddData} isSaving={isSaving} data={data} editData={projectToEdit} onCancelEdit={() => { setProjectToEdit(null); setActiveTab('dashboard'); }} userRole={userRole} fiscalConfig={fiscalConfig} onOpenFiscalModal={() => setShowFiscalModal(true)} sheetData={sheetData} isSheetLoading={isSheetLoading} onReloadSheet={fetchSheetData} customSupplierPayments={customSupplierPayments} onSaveCustomSupplierPayment={handleSaveCustomSupplierPayment} onDeleteCustomSupplierPayment={handleDeleteCustomSupplierPayment} /> : 
       activeTab === 'sop-wi' ? <DocumentManagerView user={user} userRole={userRole} docType="sop" /> : 
       activeTab === 'form' ? <DocumentManagerView user={user} userRole={userRole} docType="form" /> : 
